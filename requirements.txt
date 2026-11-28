@@ -1,0 +1,3 @@
+Pillow>=9.2
+numpy>=1.21
+unicorn>=2.0   # only needed for src/verify.py

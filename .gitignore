@@ -1,0 +1,30 @@
+# build output
+build/
+dist/
+out/
+extracted/
+yw2_ref/
+__pycache__/
+*.pyc
+.venv*/
+venv/
+
+# never commit game files or anything ripped from them
+*.cia
+*.cxi
+*.3ds
+*.cci
+*.app
+*.bin
+*.fa
+*.xa
+*.xc
+*.xq
+*.xi
+*.pbi
+*.pvb
+*.yw
+*.cst
+*.sav
+*.xi.png
+ff_foodtag*.png
