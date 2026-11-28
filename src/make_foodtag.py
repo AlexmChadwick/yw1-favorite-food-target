@@ -82,11 +82,25 @@ def crop(im, uv):
 
 def find_font(path=None):
     if path:
+        if not os.path.isfile(path):
+            raise SystemExit('font not found: %s' % path)
+        try:
+            ImageFont.truetype(path, 12)
+        except OSError as e:
+            raise SystemExit('cannot load font %s: %s' % (path, e))
         return path
     for p in FONT_CANDIDATES:
-        if os.path.exists(p):
+        if os.path.isfile(p):
+            try:
+                ImageFont.truetype(p, 12)
+            except OSError:
+                continue
             return p
-    raise SystemExit('No bold sans font found; pass --font /path/to/Bold.ttf')
+    raise SystemExit(
+        'No bold sans font found. Install Liberation Sans Narrow Bold '
+        '(preferred), Liberation Sans Bold, DejaVu Sans, or Arial, '
+        'or pass --font /path/to/Bold.ttf'
+    )
 
 
 def procedural_line():
@@ -184,6 +198,8 @@ def preview(atlas, path, scale=4):
 
 
 if __name__ == '__main__':
+    sys.path.insert(0, str(HERE.parent / 'tools'))
+    import require  # noqa: E402
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     ap.add_argument('--out', default='ff_foodtag.xi', help='output .xi path')
     ap.add_argument('--png', help='also save the atlas as PNG')
@@ -191,6 +207,10 @@ if __name__ == '__main__':
     ap.add_argument('--yw2-ref', help='dir with your own unpacked YW2 battle_u00_en.xa (001.xi.png, 002.xi.png)')
     ap.add_argument('--font', help='bold .ttf used in default mode')
     a = ap.parse_args()
+    if a.yw2_ref:
+        require.require_yw2_ref(a.yw2_ref)
+    if a.font or not a.yw2_ref:
+        find_font(a.font)
     xi, atlas = build(a.out, a.png, a.yw2_ref, a.font)
     if a.preview:
         preview(atlas, a.preview)

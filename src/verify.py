@@ -7,12 +7,16 @@ import argparse,hashlib,json,os,re,struct,subprocess,sys,zlib
 from pathlib import Path
 HERE=Path(__file__).resolve().parent; REPO=HERE.parent
 sys.path.insert(0,str(REPO/'tools')); sys.path.insert(0,str(HERE))
-import ips,arc0,level5_compress as L
+import ips,arc0,level5_compress as L,require
 ap=argparse.ArgumentParser(description='Verify a build of the YW1 favorite-food Target mod.')
 ap.add_argument('--yw1-code',required=True,help='stock YW1 v1.2 update code.bin used for the build')
 ap.add_argument('--yw1-fa',required=True,help='stock YW1 v1.2 update yw1_a.fa used for the build')
 ap.add_argument('--out',default=str(REPO/'dist'),help='build output dir (default ./dist)')
 A=ap.parse_args()
+require.require_file(A.yw1_code,'--yw1-code')
+require.require_file(A.yw1_fa,'--yw1-fa')
+require.require_binutils()
+require.require_build_out(A.out)
 D=str(Path(A.out).resolve()); B=D+'/build'; TID='0004000000167700'
 CODE=str(Path(A.yw1_code).resolve()); FA=str(Path(A.yw1_fa).resolve())
 INFO=json.load(open(B+'/build_info.json'))

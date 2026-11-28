@@ -23,7 +23,7 @@ HERE = Path(__file__).resolve().parent
 REPO = HERE.parent
 sys.path.insert(0, str(REPO / 'tools'))
 sys.path.insert(0, str(HERE))
-import ips, arc0, patch_battlemenu, make_foodtag  # noqa: E402
+import ips, arc0, patch_battlemenu, make_foodtag, require  # noqa: E402
 
 TID = '0004000000167700'
 STOCK_CODE_SHA = 'e7297b83b81a78368599ed006cd80de2033f74f9826a230a3b31e6bd04785e01'
@@ -70,6 +70,15 @@ def main():
     ap.add_argument('--delay', type=int, default=30, help='hover frames before the callout shows (default 30)')
     ap.add_argument('--skip-hash-check', action='store_true', help='do not require the exact v1.2 file hashes')
     a = ap.parse_args()
+    require.require_file(a.yw1_code, '--yw1-code')
+    require.require_file(a.yw1_fa, '--yw1-fa')
+    require.require_binutils()
+    if a.yw2_ref:
+        require.require_yw2_ref(a.yw2_ref)
+    if a.font:
+        make_foodtag.find_font(a.font)
+    elif not a.yw2_ref:
+        make_foodtag.find_font()
 
     out = Path(a.out).resolve()
     B = out / 'build'

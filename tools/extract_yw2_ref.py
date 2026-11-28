@@ -13,7 +13,7 @@ import sys
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import arc0, l5img  # noqa: E402
+import arc0, l5img, require  # noqa: E402
 
 XA_NAME = 'data/menu/battle_u00_en.xa'
 
@@ -26,13 +26,23 @@ def main():
     ap.add_argument('--out', required=True, help='output dir (pass it to build.py --yw2-ref)')
     a = ap.parse_args()
     if a.yw2_fa:
+        require.require_file(a.yw2_fa, '--yw2-fa')
+        raw = Path(a.yw2_fa).read_bytes()[:4]
+        if raw != b'ARC0':
+            require.die('%s is not a Level-5 ARC0 archive (expected yw2_a.fa)' % a.yw2_fa)
         arc = arc0.Arc0(a.yw2_fa)
         hit = [k for k, n, o, s in arc.listing() if n == XA_NAME]
         if not hit:
-            sys.exit(XA_NAME + ' not found in ' + a.yw2_fa)
+            require.die(XA_NAME + ' not found in ' + a.yw2_fa)
         xa = arc.read(hit[0])
     else:
+        require.require_file(a.xa, '--xa')
         xa = Path(a.xa).read_bytes()
+        if xa[:4] != b'XPCK':
+            require.die(
+                '%s is not a Level-5 XPCK archive (expected an unpacked battle_u00_en.xa)'
+                % a.xa
+            )
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
     n = 0
