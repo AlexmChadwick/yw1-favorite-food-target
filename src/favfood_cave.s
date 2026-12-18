@@ -1,10 +1,11 @@
-@ Yo-Kai Watch 1 (US v1.2, 0004000000167700) - "favorite food on target" code hook.
+@ Yo-Kai Watch 1 (US v1.2, 0004000000167700) - "favorite food & friend indicator on target" hook.
 @
 @ Extends XQ native op15401 (handler 0x003EF908: unitIdx -> BaseID) with a
 @ 2-argument form used only by the modded BattleMenuTarget script:
 @     op15401(unitIdx, FF_MAGIC + 0)  -> FavoriteFoodItemType (0 = none / hidden / gated)
 @     op15401(unitIdx, FF_MAGIC + 1)  -> ff_foodtag atlas X in pixels (callout cell) for that food
 @     op15401(unitIdx, FF_MAGIC + 2)  -> ff_foodtag atlas Y in pixels (callout cell) for that food
+@     op15401(unitIdx, FF_MAGIC + 3)  -> 1 if species is befriended in Medallium, else 0 (not rank-gated)
 @ Any other call (argc < 2, or a 2nd argument that is not one of the magic
 @ values) is forwarded untouched to the stock handler, registers intact.
 @
@@ -18,16 +19,22 @@
         .text
         .global ff_handler
 
-        .equ STOCK_15401,   0x003EF908
-        .equ GET_ARG_INT,   0x00301C04      @ int  GetArgInt(arg*, ctx)
-        .equ SET_RET_INT,   0x00336DA4      @ int  SetRetInt(ret*, int) -> 1
-        .equ BTL_UNITS,     0x002AD3A4      @ unit* Units(battleMgr)  ([r0]+0x118)
-        .equ UNIT_BASEINFO, 0x0029D8F4      @ baseinfo* (unit->charaId @+0x1A0)
-        .equ GET_YOKAI_INFO,0x002A2D64      @ info* (r0 ignored, r1 = BaseID)
-        .equ P_BATTLE_MGR,  0x005C79E8
-        .equ P_GAME_DATA,   0x005C7A40      @ [[.]+0x10]+0x58 = Watch rank (E=0,D=1,...)
-        .equ UNIT_STRIDE,   0x2C8
-        .equ MAX_UNITS,     12
+        .equ STOCK_15401,      0x003EF908
+        .equ GET_ARG_INT,      0x00301C04   @ int  GetArgInt(arg*, ctx)
+        .equ SET_RET_INT,      0x00336DA4   @ int  SetRetInt(ret*, int) -> 1
+        .equ BTL_UNITS,        0x002AD3A4   @ unit* Units(battleMgr)  ([r0]+0x118)
+        .equ GET_UNIT_PARAM,   0x0029F200   @ charaParam* (r0 ignored, r1 = unit->charaId @+0x1A0)
+                                            @   [+0x00] = CharaParamID, [+0x04] = BaseID
+        .equ GET_YOKAI_INFO,   0x002A2D64   @ info* (r0 ignored, r1 = BaseID)
+        .equ CHECK_BEFRIENDED, 0x002901FC   @ int  GetGlobalCharaCompFlagCRC(CharaParamID) -> 0/1
+        .equ P_GAME_DATA,      0x005C7A40   @ base for nearby singletons:
+                                            @   -0x58 = 0x5C79E8 P_BATTLE_MGR
+                                            @   -0x28 = 0x5C7A18 P_CHARA_SCALE (used by GET_UNIT_PARAM)
+                                            @   -0x08 = 0x5C7A38 P_FLAG_DATA   (used by CHECK_BEFRIENDED)
+                                            @   +0x00 = 0x5C7A40 P_GAME_DATA   ([[.]+0x10]+0x58 = Watch rank)
+                                            @   +0x50 = 0x5C7A90 P_CHARAPARAM_MGR (used by GET_UNIT_PARAM/CHECK_BEFRIENDED)
+        .equ UNIT_STRIDE,      0x2C8        @ 0xB2 << 2 (valid ARM immediate)
+        .equ MAX_UNITS,        12
 
 ff_handler:
         cmp     r3, #2
@@ -40,8 +47,8 @@ ff_handler:
         bl      GET_ARG_INT                 @ (r1 = ctx still)
         ldr     r1, lit_magic
         sub     r8, r0, r1                  @ mode = arg1 - FF_MAGIC
-        cmp     r8, #2
-        bhi     passthru                    @ unsigned: not 0..2 -> stock handler
+        cmp     r8, #3
+        bhi     passthru                    @ unsigned: not 0..3 -> stock handler
 
         mov     r0, r6                      @ args[0] = unit index
         mov     r1, r5
@@ -50,33 +57,39 @@ ff_handler:
         bhs     ret_zero                    @ unsigned bound check (also rejects -1)
         mov     r7, r0                      @ idx
 
-        ldr     r0, lit_btlmgr
-        ldr     r0, [r0]
+        ldr     r5, lit_gamedata            @ ctx no longer needed; keep 0x5C7A40 in r5
+        ldr     r0, [r5, #-0x58]            @ P_BATTLE_MGR (0x5C79E8)
         cmp     r0, #0
-        beq     ret_zero
-        ldr     r1, [r0]                    @ BTL_UNITS derefs [mgr]; guard it too
-        cmp     r1, #0
+        ldrne   r1, [r0]                    @ BTL_UNITS derefs [mgr]; guard it too
+        cmpne   r1, #0
         beq     ret_zero
         bl      BTL_UNITS
-        ldr     r1, lit_stride
+        mov     r1, #UNIT_STRIDE
         mla     r0, r7, r1, r0              @ unit = units + idx*0x2C8
-        ldr     r0, [r0, #0x1A0]
-        bl      UNIT_BASEINFO
+        ldr     r1, [r0, #0x1A0]            @ unit->charaId
+        ldr     r0, [r5, #-0x28]            @ P_CHARA_SCALE (0x5C7A18)
+        cmp     r0, #0
+        ldrne   r0, [r5, #0x50]             @ P_CHARAPARAM_MGR (0x5C7A90)
+        cmpne   r0, #0
+        beq     ret_zero
+        bl      GET_UNIT_PARAM              @ (r0 ignored, r1 = unit->charaId) -> CharaParam*
         cmp     r0, #0
         beq     ret_zero
-        ldr     r1, [r0]                    @ BaseID (r0 is ignored by the wrapper)
-        bl      GET_YOKAI_INFO
+
+        cmp     r8, #3
+        beq     do_befriended               @ mode 3: Medallium befriended flag (no Watch Rank gate)
+
+        ldr     r1, [r0, #4]                @ BaseID = CharaParam->baseId
+        bl      GET_YOKAI_INFO              @ (r0 ignored, r1 = BaseID)
         cmp     r0, #0
         beq     ret_zero
         ldrb    r7, [r0, #0x1E]             @ FavoriteFoodItemType (u8 -> table index 0..255)
 
         @ ---- Watch Rank gate: rank byte >= min_rank (min_rank 0 = always on) ----
-        ldr     r0, lit_gamedata
-        ldr     r0, [r0]
+        ldr     r0, [r5]                    @ P_GAME_DATA (0x5C7A40)
         cmp     r0, #0
-        beq     ret_zero
-        ldr     r0, [r0, #0x10]
-        cmp     r0, #0
+        ldrne   r0, [r0, #0x10]
+        cmpne   r0, #0
         beq     ret_zero
         ldrb    r0, [r0, #0x58]
         ldr     r2, lit_table
@@ -88,20 +101,26 @@ ff_handler:
         cmp     r0, #0xFF
         beq     ret_zero
         cmp     r8, #1
-        moveq   r1, r0, lsl #28
-        moveq   r1, r1, lsr #23             @ col*32
-        beq     set_ret
-        cmp     r8, #2
-        moveq   r1, r0, lsr #4
-        moveq   r1, r1, lsl #5              @ row*32
-        movne   r1, r7                      @ mode 0: the food type itself
+        movlt   r1, r7                      @ mode 0: the food type itself
+        andeq   r1, r0, #0x0F               @ mode 1: col
+        movgt   r1, r0, lsr #4              @ mode 2: row
+        movge   r1, r1, lsl #5              @ mode 1/2: *32
         b       set_ret
+
+do_befriended:
+        ldr     r1, [r5, #-0x08]            @ P_FLAG_DATA (0x5C7A38)
+        cmp     r1, #0
+        beq     ret_zero
+        ldr     r0, [r0]                    @ CharaParamID = CharaParam->paramId
+        bl      CHECK_BEFRIENDED
+        mov     r1, r0
+        b       set_ret
+
 ret_zero:
         mov     r1, #0
 set_ret:
         mov     r0, r4
-        bl      SET_RET_INT
-        mov     r0, #1
+        bl      SET_RET_INT                 @ returns 1 in r0
         add     sp, sp, #16                 @ drop saved r0-r3
         pop     {r4, r5, r6, r7, r8, pc}
 
@@ -110,11 +129,9 @@ passthru:
         b       STOCK_15401
 
         .align 2
-lit_magic:    .word 0x7F00D000              @ FF_MAGIC (must match the script patch)
-lit_btlmgr:   .word P_BATTLE_MGR
-lit_gamedata: .word P_GAME_DATA
-lit_stride:   .word UNIT_STRIDE
-lit_table:    .word ff_table
+lit_magic:     .word 0x7F00D000             @ FF_MAGIC (must match the script patch)
+lit_gamedata:  .word P_GAME_DATA
+lit_table:     .word ff_table
 ff_text_end:
 
         .section .ffdata, "a"

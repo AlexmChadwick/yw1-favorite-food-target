@@ -59,7 +59,7 @@ sited='\n'.join(l for l in sited.splitlines() if re.match(r'\s*(4969[89a][0-9a-f
 open(B+'/site.objdump.txt','w').write(sited)
 lines=[l for l in dis.splitlines() if re.match(r'\s*4c[0-9a-f]+:',l)]
 ins={int(l.split(':')[0],16):l for l in lines}
-expect_calls={0x301C04:'GetArgInt',0x336DA4:'SetRetInt',0x2AD3A4:'BattleUnits',0x29D8F4:'Unit charaId->BaseInfo',0x2A2D64:'GetYokaiInfo',0x3EF908:'stock 15401'}
+expect_calls={0x301C04:'GetArgInt',0x336DA4:'SetRetInt',0x2AD3A4:'BattleUnits',0x29F200:'Unit charaId->CharaParam',0x2A2D64:'GetYokaiInfo',0x2901FC:'CheckBefriended',0x3EF908:'stock 15401'}
 targets=[]
 for a,l in ins.items():
     m=re.search(r'\t(b\w*|bl\w*)\s+0x([0-9a-f]+)',l)
@@ -73,8 +73,10 @@ check([m for a,m,t in ext if t==0x3EF908]==['blt','b'],'stock handler reached on
 proto={0x301C04:None,0x336DA4:None}
 check(code[f(0x2AD3A4):f(0x2AD3A4)+12]==bytes.fromhex('000090e5460f80e21eff2fe1'),'0x2AD3A4 = ldr r0,[r0]; add r0,r0,#0x118; bx lr')
 check(code[f(0x3EF908):f(0x3EF908)+4]==bytes.fromhex('70402de9'),'0x3EF908 stock handler starts with push {r4,r5,r6,lr}')
+check(code[f(0x29F200):f(0x29F200)+8]==bytes.fromhex('68009fe510402de9'),'0x29F200 GetUnitParam starts with ldr r0,[pc,#0x68]; push {r4,lr}')
+check(code[f(0x2901FC):f(0x2901FC)+8]==bytes.fromhex('6c109fe510402de9'),'0x2901FC CheckBefriended starts with ldr r1,[pc,#0x6c]; push {r4,lr}')
 # literal pool values
-lits={syms[k]:v for k,v in (('lit_magic',0x7F00D000),('lit_btlmgr',0x5C79E8),('lit_gamedata',0x5C7A40),('lit_stride',0x2C8),('lit_table',0x5BE900))}
+lits={syms[k]:v for k,v in (('lit_magic',0x7F00D000),('lit_gamedata',0x5C7A40),('lit_table',0x5BE900))}
 check(all(struct.unpack_from('<I',pb,f(a))[0]==v for a,v in lits.items()),'cave literals: '+', '.join(f'{a:#x}={v:#x}' for a,v in lits.items()))
 ldr_pc=[l for l in lines if 'pc, #' in l and 'ldr' in l]
 check(all(re.search(r'@ (0x[0-9a-f]+)',l) and int(re.search(r'@ (0x[0-9a-f]+)',l).group(1),16) in lits for l in ldr_pc),f'all {len(ldr_pc)} pc-relative loads hit the literal pool')
@@ -152,11 +154,21 @@ for t,(nm,uv,(col,row)) in make_foodtag.CELLS.items():
     ok&=c.tobytes()==ref.tobytes(); cnt+=ok
     check(ok,f'type {t:2d} -> {nm:13s} cell ({col},{row}) = ff_table 0x{data[t]:02X}; pixels == line + label ({lab.width}x{lab.height})')
 check(cnt==11 and sum(1 for t in range(256) if data[t]!=0xFF)==11,'all 11 YW1 food categories covered, no other table entries')
+FW,FH=make_foodtag.FRIEND_W,make_foodtag.FRIEND_H
+flc,fic=make_foodtag.FRIEND_LINE_CELL,make_foodtag.FRIEND_ICON_CELL
+fline_ref=make_foodtag.compose_friend(line,None)
+ficon_ref=make_foodtag.compose_friend(line,make_foodtag.procedural_medal())
+fc0=img.crop((flc[0]*32,flc[1]*32,flc[0]*32+FW,flc[1]*32+FH))
+fc1=img.crop((fic[0]*32,fic[1]*32,fic[0]*32+FW,fic[1]*32+FH))
+check(fc0.tobytes()==fline_ref.tobytes() and fc0.getchannel('A').getbbox() is not None,f'cell {flc}: mirrored bottom-left leader line only, pixel-exact ({FW}x{FH})')
+check(fc1.tobytes()==ficon_ref.tobytes() and fc1.getchannel('A').getbbox() is not None,f'cell {fic}: mirrored bottom-left leader line + 14x14 silver/grey Yo-kai Medal, pixel-exact ({FW}x{FH})')
 mask=Image.new('L',(256,256),0)
 for (col,row) in [make_foodtag.LINE_CELL]+[v[2] for v in make_foodtag.CELLS.values()]:
     mask.paste(255,(col*32,row*32,col*32+CW,row*32+CH))
+for (col,row) in (flc,fic):
+    mask.paste(255,(col*32,row*32,col*32+FW,row*32+FH))
 outside=Image.composite(Image.new('L',(256,256),0),img.getchannel('A'),mask)
-check(outside.getbbox() is None,'no pixels outside the 12 cells')
+check(outside.getbbox() is None,'no pixels outside the 14 cells')
 print('== 5. XQ32 script')
 r=subprocess.run([sys.executable,str(REPO/'tools'/'xq_semdiff.py'),B+'/BattleMenu_001e.stock.xq',B+'/BattleMenu_001e.xq'],capture_output=True,text=True)
 print('     '+r.stdout.strip().replace('\n','\n     '))
@@ -170,15 +182,19 @@ def body(X,name): f_=fnr(X,name); return [(X.ins[k][3],iargs(X,k)) for k in rang
 def strs(X,a): return [X.str(v) if t==24 else (v&0xffffffff) for t,v in a]
 fn=fnr(x,'BattleMenuTarget'); fs=fnr(xs,'BattleMenuTarget')
 used=[o for o,a in body(x,'BattleMenuTarget')]; sused=[o for o,a in body(xs,'BattleMenuTarget')]
-HF=zlib.crc32(b'BTLTRG_Food'); HI=zlib.crc32(b'FF_FoodTag')
+HF=zlib.crc32(b'BTLTRG_Food'); HFR=zlib.crc32(b'BTLTRG_Frd'); HI=zlib.crc32(b'FF_FoodTag')
 food=[(o,a) for o,a in body(x,'BattleMenuTarget') if any(t==2 and (v&0xffffffff)==HF for t,v in a)]
-creates=[a for o,a in body(x,'BattleMenuTarget') if o==5002 and a[0][0]==24 and x.str(a[0][1])=='BTLTRG_Food']
-check(used.count(15401)==3 and sused.count(15401)==0,'3x op15401(magic) added: type, cell x, cell y')
-check(len(creates)==1 and used.count(5002)==sused.count(5002)+1 and used.count(16500)==sused.count(16500),'exactly 1 new sprite created (5002 BTLTRG_Food), no other new sprites')
-check(used.count(5001)==sused.count(5001)+1 and [o for o,a in food if o==5001]==[5001],'exactly 1 delete, of BTLTRG_Food (on Target exit)')
+frd=[(o,a) for o,a in body(x,'BattleMenuTarget') if any(t==2 and (v&0xffffffff)==HFR for t,v in a)]
+creates=[x.str(a[0][1]) for o,a in body(x,'BattleMenuTarget') if o==5002 and a[0][0]==24 and x.str(a[0][1]) in ('BTLTRG_Food','BTLTRG_Frd')]
+check(used.count(15401)==4 and sused.count(15401)==0,'4x op15401(magic) added: food type, cell x, cell y, befriended flag')
+check(creates==['BTLTRG_Food','BTLTRG_Frd'] and used.count(5002)==sused.count(5002)+2 and used.count(16500)==sused.count(16500),'exactly 2 new sprites created (5002 BTLTRG_Food + BTLTRG_Frd), no other new sprites')
+check(used.count(5001)==sused.count(5001)+2 and [o for o,a in food if o==5001]==[5001] and [o for o,a in frd if o==5001]==[5001],'exactly 2 deletes, of BTLTRG_Food and BTLTRG_Frd (on Target exit)')
 s5437=[a for o,a in food if o==5437]
+f5437=[a for o,a in frd if o==5437]
 check([o for o,a in food].count(5242)==1 and len(s5437)==2 and all((a[1][1]&0xffffffff)==HI for a in s5437),'BTLTRG_Food: one per-frame position (5242), two FF_FoodTag cell sets (growing line, final callout)')
-check([a[1:] for o,a in food if o==5247]==[[(1,14),(1,12)]],'draw offset (14,12): callout cell hangs off the lens like YW2 slot 3')
+check([o for o,a in frd].count(5242)==1 and len(f5437)==2 and all((a[1][1]&0xffffffff)==HI for a in f5437),'BTLTRG_Frd: one per-frame position (5242), two FF_FoodTag cell sets (mirrored growing line, final medal)')
+check([a[1:] for o,a in food if o==5247]==[[(1,14),(1,12)]],'BTLTRG_Food draw offset (14,12): callout cell hangs off the lens like YW2 slot 3')
+check([a[1:] for o,a in frd if o==5247][:1]==[[(1,-40),(1,12)]],'BTLTRG_Frd initial draw offset (-40,12): mirrored bottom-left callout cell')
 check(strs(x,body(x,'BattleMenuHPBar_B_LoadResource')[3][1])==['FF_FoodTag','data/menu/ff_foodtag'] and body(x,'BattleMenuHPBar_B_LoadResource')[4:]==body(xs,'BattleMenuHPBar_B_LoadResource'),'LoadResource: FF_FoodTag loaded (op3407 guard + op3402), stock IMG_HPBar load untouched')
 cb=body(x,'BattleMenuHPBar_B_Create'); cbs=body(xs,'BattleMenuHPBar_B_Create')
 check([(o,strs(x,a)) for o,a in cb[2:4]]==[(3430,['FF_FoodTag',3]),(3432,['FF_FoodTag',10])] and cb[:2]+cb[4:]==cbs,'HPBar_B_Create: op3430/3432 FF_FoodTag set up like IMG_HPBar, rest untouched')
